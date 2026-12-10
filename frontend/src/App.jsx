@@ -11,13 +11,13 @@ import Skills from './sections/Skills'
 import Contact from './sections/Contact'
 import AllProjectsPage from './pages/AllProjectsPage'
 import AllCareerPage from './pages/AllCareerPage'
-import AdminRouter from './admin/routes/AdminRouter'
-import { apiRequest } from './shared/api/apiClient'
+import AdminRouter from './admin/AdminRouter'
+import { apiRequest } from './shared/apiClient'
 import {
   importAllPortfolioData,
   usePortfolioSettings,
-} from './shared/storage/portfolioStorage'
-import { navigateTo, useLocationState } from './shared/utils/navigation'
+} from './shared/portfolioStorage'
+import { navigateTo, useLocationState } from './shared/navigation'
 
 const PAGE_EASE = [0.22, 1, 0.36, 1]
 
