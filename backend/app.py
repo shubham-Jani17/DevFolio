@@ -455,7 +455,7 @@ DEFAULT_PORTFOLIO_SETTINGS = {
     "seo": {
         "metaTitle": "shubham-portfolio",
         "metaDescription": "",
-        "faviconUrl": "/favicon.svg",
+        "faviconUrl": "",
     },
 }
 
