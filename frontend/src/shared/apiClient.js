@@ -9,6 +9,37 @@ const RAW_API_URL = import.meta.env.VITE_API_URL || ''
  */
 export const API_BASE_URL = String(RAW_API_URL).trim().replace(/\/+$/, '')
 export const isApiConfigured = Boolean(API_BASE_URL)
+const ADMIN_TOKEN_STORAGE_KEY = 'devfolio_admin_token'
+
+export function getAdminToken() {
+  try {
+    return typeof window !== 'undefined'
+      ? window.sessionStorage.getItem(ADMIN_TOKEN_STORAGE_KEY) || ''
+      : ''
+  } catch {
+    return ''
+  }
+}
+
+export function setAdminToken(token) {
+  try {
+    if (typeof window !== 'undefined' && token) {
+      window.sessionStorage.setItem(ADMIN_TOKEN_STORAGE_KEY, String(token))
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
+
+export function clearAdminToken() {
+  try {
+    if (typeof window !== 'undefined') {
+      window.sessionStorage.removeItem(ADMIN_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore sessionStorage errors
+  }
+}
 
 export function buildApiUrl(path) {
   const normalizedPath = path.startsWith('/') ? path : `/${path}`
@@ -18,25 +49,29 @@ export function buildApiUrl(path) {
 export async function apiRequest(path, options = {}) {
   const { body, headers = {}, skipAuthRedirect = false, ...rest } = options
   const isFormData = typeof FormData !== 'undefined' && body instanceof FormData
+  const token = getAdminToken()
 
   const response = await fetch(buildApiUrl(path), {
     credentials: 'include',
     ...rest,
     headers: {
       ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token && !headers.Authorization ? { Authorization: `Bearer ${token}` } : {}),
       ...headers,
     },
     body: isFormData || body === undefined ? body : JSON.stringify(body),
   })
 
-  if (
-    response.status === 401 &&
-    !skipAuthRedirect &&
-    typeof window !== 'undefined' &&
-    window.location.pathname.startsWith('/admin') &&
-    window.location.pathname !== '/admin/login'
-  ) {
-    navigateTo('/admin/login', { replace: true })
+  if (response.status === 401) {
+    clearAdminToken()
+    if (
+      !skipAuthRedirect &&
+      typeof window !== 'undefined' &&
+      window.location.pathname.startsWith('/admin') &&
+      window.location.pathname !== '/admin/login'
+    ) {
+      navigateTo('/admin/login', { replace: true })
+    }
   }
 
   if (!response.ok) {
@@ -59,18 +94,26 @@ export async function apiRequest(path, options = {}) {
 }
 
 export async function loginAdminRequest({ email, password }) {
-  return apiRequest('/api/admin/login', {
+  const result = await apiRequest('/api/admin/login', {
     method: 'POST',
     body: { email, password },
     skipAuthRedirect: true,
   })
+  if (result?.token) {
+    setAdminToken(result.token)
+  }
+  return result
 }
 
 export async function logoutAdminRequest() {
-  return apiRequest('/api/admin/logout', {
-    method: 'POST',
-    skipAuthRedirect: true,
-  })
+  try {
+    return await apiRequest('/api/admin/logout', {
+      method: 'POST',
+      skipAuthRedirect: true,
+    })
+  } finally {
+    clearAdminToken()
+  }
 }
 
 export async function checkAdminSession() {

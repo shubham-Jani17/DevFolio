@@ -37,7 +37,7 @@ class Settings(BaseSettings):
     # Allowed CORS Origins (comma-separated string)
     CORS_ORIGINS: str = os.getenv(
         "CORS_ORIGINS",
-        "http://localhost:5173,http://localhost:3001,http://127.0.0.1:3001,https://developer-portfolio-delta-amber.vercel.app"
+        "http://localhost:5173,http://localhost:3001,http://127.0.0.1:3001,https://shubham-jani.vercel.app,https://developer-portfolio-delta-amber.vercel.app"
     )
 
     # Optional SMTP configuration for Admin OTP emails

@@ -101,6 +101,7 @@ for default_origin in [
     "http://localhost:5173",
     "http://localhost:3001",
     "http://127.0.0.1:3001",
+    "https://shubham-jani.vercel.app",
     "https://developer-portfolio-delta-amber.vercel.app",
 ]:
     if default_origin not in cors_origins_list:
@@ -136,8 +137,8 @@ def check_admin(request: Request) -> str:
     session = request.cookies.get("admin_session")
     auth_header = request.headers.get("authorization", "")
     bearer_token = (
-        auth_header.replace("Bearer ", "").strip()
-        if auth_header.startswith("Bearer ")
+        auth_header[7:].strip()
+        if auth_header.lower().startswith("bearer ")
         else ""
     )
 
