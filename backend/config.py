@@ -40,11 +40,12 @@ class Settings(BaseSettings):
         "http://localhost:5173,http://localhost:3001,http://127.0.0.1:3001,https://shubham-jani.vercel.app,https://developer-portfolio-delta-amber.vercel.app"
     )
 
-    # Optional SMTP configuration for Admin OTP emails
-    SMTP_HOST: str = os.getenv("SMTP_HOST", "")
-    SMTP_PORT: int = int(os.getenv("SMTP_PORT", 587))
-    SMTP_USER: str = os.getenv("SMTP_USER", "")
-    SMTP_PASSWORD: str = os.getenv("SMTP_PASSWORD", "")
+    # Resend HTTPS Email API configuration for Admin OTP emails
+    RESEND_API_KEY: str = os.getenv("RESEND_API_KEY", "")
+    FROM_EMAIL: str = os.getenv("FROM_EMAIL", "onboarding@resend.dev") or "onboarding@resend.dev"
+
+    # Optional Redis URL for temporary OTP storage
+    REDIS_URL: str = os.getenv("REDIS_URL", "")
 
     class Config:
         env_file = env_file_path

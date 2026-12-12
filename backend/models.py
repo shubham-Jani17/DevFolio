@@ -11,16 +11,6 @@ class Admin(Base):
     created_at = Column(DateTime, default=func.now())
 
 
-class AdminOtp(Base):
-    __tablename__ = "admin_otps"
-    id = Column(Integer, primary_key=True, index=True, autoincrement=True)
-    email = Column(String(100), nullable=False, index=True)
-    otp_code = Column(String(10), nullable=False)
-    expires_at = Column(DateTime, nullable=False)
-    verified = Column(Boolean, default=False, nullable=False)
-    created_at = Column(DateTime, default=func.now())
-
-
 class HeroContent(Base):
     __tablename__ = "hero_content"
     id = Column(Integer, primary_key=True, index=True)

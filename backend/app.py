@@ -5,11 +5,11 @@ import time
 import base64
 import hashlib
 import secrets
-import smtplib
-from email.message import EmailMessage
+import logging
 from datetime import datetime, timedelta
 from typing import Optional
 
+import httpx
 from cryptography.fernet import Fernet
 from fastapi import FastAPI, Depends, HTTPException, Request, status, Body, Response, UploadFile, File
 from fastapi.middleware.cors import CORSMiddleware
@@ -21,6 +21,9 @@ from sqlalchemy.orm import Session
 from config import settings
 from database import engine, Base, SessionLocal, get_db
 import models
+from otp_store import otp_store, OTP_TTL_SECONDS
+
+logger = logging.getLogger(__name__)
 
 MAX_VISITOR_IDS = 50000
 OTP_EXPIRY_MINUTES = 5
@@ -167,30 +170,48 @@ def parse_iso_datetime(value: Optional[str]) -> datetime:
         return datetime.utcnow()
 
 
-def send_otp_email(recipient_email: str, otp_code: str) -> bool:
-    """Send 6-digit OTP via SMTP if configured; otherwise log clearly to console."""
-    if not (settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD):
-        print(
-            f">>> [OTP CONSOLE FALLBACK] SMTP not configured. "
-            f"OTP for {recipient_email}: {otp_code} (expires in {OTP_EXPIRY_MINUTES} minutes)"
+def send_otp_email(recipient_email: str, otp_code: str) -> None:
+    """Send 6-digit OTP via Resend HTTPS API (port 443). Raises 502 on failure."""
+    api_key = (settings.RESEND_API_KEY or "").strip()
+    if not api_key:
+        logger.error("RESEND_API_KEY is not configured; cannot send OTP email to %s", recipient_email)
+        raise HTTPException(status_code=502, detail="Failed to send OTP email")
+
+    from_email = (settings.FROM_EMAIL or "").strip() or "onboarding@resend.dev"
+    payload = {
+        "from": from_email,
+        "to": [recipient_email],
+        "subject": "DevFolio Admin Security Verification Code",
+        "text": (
+            f"Your DevFolio administrator verification code is: {otp_code}\n\n"
+            f"This code expires in {OTP_EXPIRY_MINUTES} minutes. "
+            "If you did not request this code, please ignore this email."
+        ),
+    }
+
+    try:
+        resp = httpx.post(
+            "https://api.resend.com/emails",
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+            timeout=10.0,
         )
-        return False
-
-    msg = EmailMessage()
-    msg["Subject"] = "DevFolio Admin Security Verification Code"
-    msg["From"] = settings.SMTP_USER
-    msg["To"] = recipient_email
-    msg.set_content(
-        f"Your DevFolio administrator verification code is: {otp_code}\n\n"
-        f"This code expires in {OTP_EXPIRY_MINUTES} minutes. "
-        "If you did not request this code, please ignore this email."
-    )
-
-    with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=10) as server:
-        server.starttls()
-        server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
-        server.send_message(msg)
-    return True
+        if resp.status_code >= 400:
+            logger.error(
+                "Resend API error (%s) sending OTP to %s: %s",
+                resp.status_code,
+                recipient_email,
+                resp.text,
+            )
+            raise HTTPException(status_code=502, detail="Failed to send OTP email")
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Failed to send OTP email via Resend to %s: %s", recipient_email, exc)
+        raise HTTPException(status_code=502, detail="Failed to send OTP email")
 
 
 def decode_base64_file(data_url: str, max_size_mb: int, allowed_types_regex: str):
@@ -758,25 +779,13 @@ def send_otp(
     _, target_email = _resolve_admin_email(db, requested_email)
 
     otp_code = f"{secrets.randbelow(900000) + 100000}"
-    expires_at = datetime.utcnow() + timedelta(minutes=OTP_EXPIRY_MINUTES)
+    send_otp_email(target_email, otp_code)
+    otp_store.set_otp(target_email, otp_code, ttl_seconds=OTP_TTL_SECONDS)
 
-    # Clear previous unverified OTPs for this email
-    db.query(models.AdminOtp).filter(models.AdminOtp.email == target_email).delete()
-    db.add(
-        models.AdminOtp(
-            email=target_email,
-            otp_code=otp_code,
-            expires_at=expires_at,
-            verified=False,
-        )
-    )
-    db.commit()
-
-    emailed = send_otp_email(target_email, otp_code)
     return {
         "ok": True,
         "email": target_email,
-        "emailed": emailed,
+        "emailed": True,
         "expiresInMinutes": OTP_EXPIRY_MINUTES,
     }
 
@@ -789,22 +798,9 @@ def verify_otp(payload: VerifyOtpRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=400, detail="Enter the 6-digit OTP sent to your email.")
 
     _, target_email = _resolve_admin_email(db, payload.email)
-    otp_record = (
-        db.query(models.AdminOtp)
-        .filter(models.AdminOtp.email == target_email)
-        .order_by(models.AdminOtp.id.desc())
-        .first()
-    )
-
-    if not otp_record:
-        raise HTTPException(status_code=400, detail="No active OTP request found. Please resend OTP.")
-    if datetime.utcnow() > otp_record.expires_at:
-        raise HTTPException(status_code=400, detail="OTP has expired. Please click Resend OTP.")
-    if cleaned_otp != otp_record.otp_code:
-        raise HTTPException(status_code=400, detail="Invalid OTP. Please check the code and try again.")
-
-    otp_record.verified = True
-    db.commit()
+    ok, error_detail = otp_store.verify_otp(target_email, cleaned_otp)
+    if not ok:
+        raise HTTPException(status_code=400, detail=error_detail)
     return {"ok": True}
 
 
@@ -831,27 +827,11 @@ def update_credentials(
             )
 
         otp_email = current_email or next_email.lower()
-        otp_record = (
-            db.query(models.AdminOtp)
-            .filter(models.AdminOtp.email == otp_email)
-            .order_by(models.AdminOtp.id.desc())
-            .first()
-        )
-        cleaned_otp = (payload.otp or "").strip()
-
-        if not otp_record or datetime.utcnow() > otp_record.expires_at:
-            raise HTTPException(
-                status_code=400,
-                detail="OTP verification is required and must be unexpired to change password.",
-            )
-        if not otp_record.verified and cleaned_otp != otp_record.otp_code:
-            raise HTTPException(
-                status_code=400,
-                detail="Invalid or unverified OTP for password change.",
-            )
+        ok, error_detail = otp_store.consume_verified_or_otp(otp_email, payload.otp or "")
+        if not ok:
+            raise HTTPException(status_code=400, detail=error_detail)
 
         admin_record.password = encrypt_password(new_pwd)
-        db.query(models.AdminOtp).filter(models.AdminOtp.email == otp_email).delete()
 
     if payload.email:
         admin_record.email = next_email
@@ -872,21 +852,11 @@ def reset_password_with_otp(
         raise HTTPException(status_code=400, detail="OTP is required.")
 
     admin_record, target_email = _resolve_admin_email(db, payload.email)
-    otp_record = (
-        db.query(models.AdminOtp)
-        .filter(models.AdminOtp.email == target_email)
-        .order_by(models.AdminOtp.id.desc())
-        .first()
-    )
-    if (
-        not otp_record
-        or datetime.utcnow() > otp_record.expires_at
-        or (not otp_record.verified and payload.otp.strip() != otp_record.otp_code)
-    ):
-        raise HTTPException(status_code=400, detail="Invalid or expired OTP.")
+    ok, error_detail = otp_store.consume_verified_or_otp(target_email, payload.otp.strip())
+    if not ok:
+        raise HTTPException(status_code=400, detail=error_detail)
 
     admin_record.password = encrypt_password(payload.newPassword)
-    db.query(models.AdminOtp).filter(models.AdminOtp.email == target_email).delete()
     db.commit()
     return {"ok": True, "email": admin_record.email}
 

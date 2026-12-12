@@ -13,18 +13,7 @@ CREATE TABLE IF NOT EXISTS admin (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
--- 2. Admin OTPs Table (6-digit expiring OTP verification)
-CREATE TABLE IF NOT EXISTS admin_otps (
-    id INT AUTO_INCREMENT PRIMARY KEY,
-    email VARCHAR(100) NOT NULL,
-    otp_code VARCHAR(10) NOT NULL,
-    expires_at DATETIME NOT NULL,
-    verified BOOLEAN NOT NULL DEFAULT FALSE,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    INDEX idx_admin_otps_email (email)
-);
-
--- 3. Hero Content (Profile Management)
+-- 2. Hero Content (Profile Management)
 CREATE TABLE IF NOT EXISTS hero_content (
     id INT PRIMARY KEY,
     name VARCHAR(150) DEFAULT 'Shubham Jani',
