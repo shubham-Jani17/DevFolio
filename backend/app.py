@@ -1279,11 +1279,58 @@ async def update_contact_settings(request: Request, db: Session = Depends(get_db
 
 
 # --- MEDIA & UPLOADS ---
+MEDIA_MIME_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".webp": "image/webp",
+    ".gif": "image/gif",
+    ".svg": "image/svg+xml",
+    ".pdf": "application/pdf",
+}
+
+
+def save_media_to_db(
+    db: Session,
+    orig_name: str,
+    file_bytes: bytes,
+    content_type: Optional[str] = None,
+) -> str:
+    ext = os.path.splitext(orig_name)[1].lower()
+    safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "", os.path.splitext(orig_name)[0]) or "media"
+    media_id = f"{safe_stem}-{uuid.uuid4().hex[:8]}{ext}"
+    resolved_type = content_type or MEDIA_MIME_TYPES.get(ext, "application/octet-stream")
+
+    db.add(
+        models.MediaFile(
+            id=media_id,
+            filename=orig_name,
+            content_type=resolved_type,
+            data=file_bytes,
+        )
+    )
+    db.commit()
+    return f"/api/media/{media_id}"
+
+
+@app.get("/api/media/{media_id}")
+def get_media_file(media_id: str, db: Session = Depends(get_db)):
+    media = db.query(models.MediaFile).filter(models.MediaFile.id == media_id).first()
+    if not media:
+        raise HTTPException(status_code=404, detail="Media file not found")
+    return Response(
+        content=media.data,
+        media_type=media.content_type,
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
 @app.post("/api/media/upload")
 @app.post("/api/upload")
 async def upload_media_image(
     request: Request,
     file: UploadFile = File(...),
+    db: Session = Depends(get_db),
 ):
     check_admin(request)
     allowed = {".jpg", ".jpeg", ".png", ".webp", ".gif", ".svg"}
@@ -1296,10 +1343,8 @@ async def upload_media_image(
     if len(file_bytes) > 5 * 1024 * 1024:
         raise HTTPException(status_code=400, detail="File exceeds maximum size of 5MB")
 
-    safe_stem = re.sub(r"[^a-zA-Z0-9_-]", "", os.path.splitext(orig_name)[0]) or "media"
-    filename = f"{safe_stem}-{int(time.time())}{ext}"
-    save_file_safely(filename, file_bytes)
-    return {"ok": True, "url": f"/{filename}"}
+    media_url = save_media_to_db(db, orig_name, file_bytes, file.content_type)
+    return {"ok": True, "url": media_url}
 
 
 @app.post("/api/upload/hero-portrait")
@@ -1317,10 +1362,7 @@ def upload_hero_portrait(
     )
     if ext == "jpeg":
         ext = "jpg"
-    filename = f"hero-portrait.{ext}"
-    save_file_safely(filename, file_bytes)
-
-    image_url = f"/{filename}"
+    image_url = save_media_to_db(db, f"hero-portrait.{ext}", file_bytes)
     hero = get_or_create_hero(db)
     hero.portrait_src = image_url
     db.commit()
@@ -1328,7 +1370,11 @@ def upload_hero_portrait(
 
 
 @app.post("/api/upload/project-image")
-def upload_project_image(request: Request, payload: dict = Body(...)):
+def upload_project_image(
+    request: Request,
+    payload: dict = Body(...),
+    db: Session = Depends(get_db),
+):
     check_admin(request)
     data_url = payload.get("dataUrl")
     project_id = payload.get("projectId", "project")
@@ -1341,9 +1387,8 @@ def upload_project_image(request: Request, payload: dict = Body(...)):
     if ext == "jpeg":
         ext = "jpg"
     safe_project_id = re.sub(r"[^a-zA-Z0-9_-]", "", project_id) or "project"
-    filename = f"{safe_project_id}-{int(time.time())}.{ext}"
-    save_file_safely(filename, file_bytes)
-    return {"ok": True, "imageUrl": f"/{filename}"}
+    image_url = save_media_to_db(db, f"{safe_project_id}.{ext}", file_bytes)
+    return {"ok": True, "imageUrl": image_url}
 
 
 @app.post("/api/upload/resume")
@@ -1363,9 +1408,8 @@ def upload_resume(
     )
     if not filename.endswith(".pdf"):
         filename = f"{filename}.pdf"
-    save_file_safely(filename, file_bytes)
 
-    resume_url = f"/{filename}"
+    resume_url = save_media_to_db(db, filename, file_bytes, "application/pdf")
     hero = get_or_create_hero(db)
     hero.resume_url = resume_url
     db.commit()

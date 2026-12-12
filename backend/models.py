@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, JSON, func
+from sqlalchemy import Column, Integer, String, Text, Boolean, DateTime, JSON, LargeBinary, func
+from sqlalchemy.dialects import mysql
 from database import Base
 
 
@@ -143,3 +144,12 @@ class Analytics(Base):
     unique_visitors = Column(Integer, default=0)
     visitor_ids = Column(JSON)
     last_view_at = Column(DateTime, default=func.now(), onupdate=func.now())
+
+
+class MediaFile(Base):
+    __tablename__ = "media_files"
+    id = Column(String(120), primary_key=True, index=True)
+    filename = Column(String(255), nullable=False)
+    content_type = Column(String(100), nullable=False)
+    data = Column(LargeBinary().with_variant(mysql.LONGBLOB(), "mysql"), nullable=False)
+    created_at = Column(DateTime, default=func.now())

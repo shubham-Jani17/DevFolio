@@ -147,3 +147,12 @@ CREATE TABLE IF NOT EXISTS analytics (
     visitor_ids JSON,
     last_view_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
 );
+
+-- 13. Media Files Table (Persistent storage for uploaded images & resumes)
+CREATE TABLE IF NOT EXISTS media_files (
+    id VARCHAR(120) PRIMARY KEY,
+    filename VARCHAR(255) NOT NULL,
+    content_type VARCHAR(100) NOT NULL,
+    data LONGBLOB NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
